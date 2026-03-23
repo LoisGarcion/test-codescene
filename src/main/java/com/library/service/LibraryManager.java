@@ -4,14 +4,12 @@ import com.library.model.Book;
 import com.library.model.Member;
 import com.library.model.Loan;
 
-import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.Date;
-import java.util.List;
+import java.util.*;
 
 /**
  * Gère les opérations de la bibliothèque.
- * Ajout: processReturn() — première duplication de la validation.
+ * Ajout: renewLoan() — la validation est maintenant dupliquée 3 fois.
+ * Ajout: blacklist des membres.
  */
 public class LibraryManager {
 
@@ -22,6 +20,8 @@ public class LibraryManager {
     private List<Book> books = new ArrayList<>();
     private List<Member> members = new ArrayList<>();
     private List<Loan> loans = new ArrayList<>();
+    private Map<String, Boolean> memberBlacklist = new HashMap<>();
+    private Map<String, Integer> memberLoanCount = new HashMap<>();
 
     public void addBook(Book book) {
         books.add(book);
@@ -40,6 +40,9 @@ public class LibraryManager {
 
         if (book.getStock() <= 0) return "ERROR: livre indisponible";
 
+        int currentLoans = memberLoanCount.getOrDefault(memberId, 0);
+        if (currentLoans >= MAX_LOANS_PER_MEMBER) return "ERROR: limite atteinte";
+
         String loanId = memberId + "_" + bookId + "_" + System.currentTimeMillis();
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.DAY_OF_MONTH, LOAN_DURATION_DAYS);
@@ -47,16 +50,13 @@ public class LibraryManager {
         Loan loan = new Loan(loanId, memberId, bookId, new Date(), cal.getTime());
         loans.add(loan);
         book.setStock(book.getStock() - 1);
+        memberLoanCount.put(memberId, currentLoans + 1);
 
         return "SUCCESS: prêt créé avec ID=" + loanId;
     }
 
-    /**
-     * DÉBUT DE LA DÉGRADATION — validation dupliquée depuis processLoan.
-     * On a copié-collé la recherche de membre et de livre au lieu de réutiliser findMember/findBook.
-     */
     public String processReturn(String memberId, String bookId, String loanId) {
-        // Validation DUPLIQUÉE — au lieu d'appeler findMember()
+        // Validation DUPLIQUÉE (2ème fois)
         if (memberId == null || memberId.trim().isEmpty()) {
             return "ERROR: memberId invalide";
         }
@@ -65,7 +65,6 @@ public class LibraryManager {
                 .findFirst().orElse(null);
         if (member == null) return "ERROR: membre introuvable";
 
-        // Validation DUPLIQUÉE — au lieu d'appeler findBook()
         if (bookId == null || bookId.trim().isEmpty()) {
             return "ERROR: bookId invalide";
         }
@@ -79,7 +78,6 @@ public class LibraryManager {
                 .findFirst().orElse(null);
         if (loan == null) return "ERROR: prêt introuvable";
 
-        // Calcul des pénalités
         Date dueDate = loan.getDueDate();
         Date returnDate = new Date();
         double fine = 0.0;
@@ -91,10 +89,45 @@ public class LibraryManager {
 
         loan.setReturned(true);
         book.setStock(book.getStock() + 1);
+        memberLoanCount.put(memberId, Math.max(0, memberLoanCount.getOrDefault(memberId, 1) - 1));
 
         return fine > 0
                 ? "SUCCESS: retour enregistré, pénalité=" + fine + "$"
                 : "SUCCESS: retour enregistré";
+    }
+
+    /**
+     * DUPLICATE CODE (3ème fois) — même bloc de validation membre + blacklist.
+     */
+    public String renewLoan(String memberId, String bookId, String loanId) {
+        // Validation DUPLIQUÉE (3ème fois)
+        if (memberId == null || memberId.trim().isEmpty()) {
+            return "ERROR: memberId invalide";
+        }
+        Member member = members.stream()
+                .filter(m -> m.getId().equals(memberId))
+                .findFirst().orElse(null);
+        if (member == null) return "ERROR: membre introuvable";
+
+        // Blacklist ajoutée ici mais pas dans processReturn → incohérence!
+        if (memberBlacklist.getOrDefault(memberId, false)) {
+            return "ERROR: membre blacklisté";
+        }
+
+        Loan loan = loans.stream()
+                .filter(l -> l.getId().equals(loanId))
+                .findFirst().orElse(null);
+        if (loan == null) return "ERROR: prêt introuvable";
+
+        Calendar cal = Calendar.getInstance();
+        cal.setTime(loan.getDueDate());
+        cal.add(Calendar.DAY_OF_MONTH, LOAN_DURATION_DAYS);
+
+        return "SUCCESS: renouvellement jusqu'au " + cal.getTime();
+    }
+
+    public void blacklistMember(String memberId) {
+        memberBlacklist.put(memberId, true);
     }
 
     private Member findMember(String memberId) {
